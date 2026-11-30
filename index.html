@@ -187,12 +187,14 @@ function botResp(s){
 }
 
 /* ---------- Rede (PeerJS / WebRTC) ---------- */
+const ICE={config:{iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:global.stun.twilio.com:3478'},{urls:['turn:openrelay.metered.ca:80','turn:openrelay.metered.ca:443','turn:openrelay.metered.ca:443?transport=tcp'],username:'openrelayproject',credential:'openrelayproject'}]}};
 function sv(){try{localStorage.setItem('truco-nome',nameV)}catch(e){}}
 function ld(){try{return localStorage.getItem('truco-nome')||''}catch(e){return ''}}
 function create(){
   nameV=clean($('#nm').value);sv();isHost=true;G=newG();
   G.code=Math.random().toString(36).slice(2,7).toUpperCase();
-  peer=new Peer('truco-'+G.code);
+  peer=new Peer('truco-'+G.code,ICE);
+  peer.on('disconnected',()=>{try{peer.reconnect()}catch(e){}});
   peer.on('open',()=>{me=0;G.seats[0]={name:nameV};push()});
   peer.on('error',e=>{if(e.type==='unavailable-id'){peer.destroy();create()}else home('Erro de conexão: '+e.type)});
   peer.on('connection',c=>{
@@ -209,14 +211,19 @@ function create(){
 function join(){
   nameV=clean($('#nm').value);sv();
   const code=$('#cd').value.trim().toUpperCase();if(!code)return;
-  isHost=false;peer=new Peer();
-  peer.on('error',e=>home(e.type==='peer-unavailable'?'Sala não encontrada. Confira o código.':'Erro de conexão: '+e.type));
+  isHost=false;V=null;peer=new Peer(ICE);
+  const st=m=>{const e=$('#err');if(e)e.textContent=m};
+  st('Conectando…');
+  const tm=setTimeout(()=>{if(!V){peer.destroy();home('Não foi possível conectar à sala em 20 s. Confira se o anfitrião está com a aba aberta e tente de novo, de preferência em outra rede (wi-fi em vez de dados móveis, ou o contrário).')}},20000);
+  peer.on('error',e=>{clearTimeout(tm);home(e.type==='peer-unavailable'?'Sala não encontrada. Confira o código e se o anfitrião está com a sala aberta.':'Erro de conexão: '+e.type)});
   peer.on('open',()=>{
+    st('Entrando na sala…');
     conn=peer.connect('truco-'+code,{reliable:true});
     conn.on('open',()=>conn.send({t:'join',name:nameV}));
+    conn.on('error',e=>{clearTimeout(tm);home('Erro ao falar com o anfitrião: '+e.type)});
     conn.on('data',m=>{
-      if(m.t==='v'){V=m.v;me=V.me;render()}
-      else if(m.t==='err'){peer.destroy();home(m.m)}
+      if(m.t==='v'){clearTimeout(tm);V=m.v;me=V.me;render()}
+      else if(m.t==='err'){clearTimeout(tm);peer.destroy();home(m.m)}
     });
     conn.on('close',()=>{V=null;home('A conexão com a sala foi encerrada.')});
   });
@@ -231,12 +238,16 @@ const rules=`<details><summary><b>Regras</b></summary>
 <p>Empates: se a 1ª empata, vence quem ganhar a 2ª; se a 2ª empata, vence quem ganhou a 1ª; se a 3ª empata, vence quem ganhou a 1ª. Tudo empatado, ninguém pontua. Da 2ª rodada em diante dá para <b>encobrir</b> a carta (ela perde para qualquer outra).</p>
 <p><b>Mão de onze:</b> a dupla com 11 vê as cartas do parceiro e escolhe jogar (vale 3, sem truco) ou correr (1 ponto para os adversários). <b>Mão de ferro</b> (11 a 11): ninguém vê as cartas, vale 1, sem truco.</p></details>`;
 function home(msg){
-  $('#app').innerHTML=`<div class="box"><h1>Truco Paulista</h1><p>4 jogadores, 2 duplas, 12 pontos. Crie uma sala e mande o link para os amigos.</p>
+  const lk=(new URLSearchParams(location.search).get('sala')||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+  $('#app').innerHTML=lk?`<div class="box"><h1>Truco Paulista</h1><p>Você foi convidado para a sala <b>${lk}</b>. Digite seu nome e entre.</p>
+  <input id="nm" placeholder="Seu nome" maxlength="14" value="${nameV||ld()}"><input id="cd" type="hidden" value="${lk}">
+  <div class="row"><button onclick="join()">Entrar na sala ${lk}</button></div>
+  <p id="err" style="color:#ff9a8f">${msg||''}</p></div>${rules}`:`<div class="box"><h1>Truco Paulista</h1><p>4 jogadores, 2 duplas, 12 pontos. Crie uma sala e mande o link para os amigos.</p>
   <input id="nm" placeholder="Seu nome" maxlength="14" value="${nameV||ld()}">
   <div class="row"><button onclick="create()">Criar sala</button></div>
   <p>Ou entre em uma sala existente:</p>
-  <div class="row"><input id="cd" placeholder="Código da sala" style="width:170px" value="${new URLSearchParams(location.search).get('sala')||''}"><button class="s" onclick="join()">Entrar</button></div>
-  <p style="color:#ff9a8f">${msg||''}</p></div>${rules}`;
+  <div class="row"><input id="cd" placeholder="Código da sala" style="width:170px" value=""><button class="s" onclick="join()">Entrar</button></div>
+  <p id="err" style="color:#ff9a8f">${msg||''}</p></div>${rules}`;
 }
 const cardH=(c,cls='',x='')=>c<0?`<div class="card back ${cls}" ${x}></div>`:`<div class="card ${st(c)%2===0?'r':''} ${cls}" ${x}><b>${R[rk(c)]}</b><i>${S[st(c)]}</i></div>`;
 function render(){if(!V)return;$('#app').innerHTML=V.ph==='lobby'?lobby():game()}
